@@ -1,0 +1,69 @@
+name: Build APK
+
+# Собирает APK из zip-архива проекта (внутри должна быть папка app).
+# Запускается сама, когда в репозиторий добавляют zip или файлы проекта;
+# правка README и прочего сборку не запускает.
+# Если проекта в репозитории ещё нет, сборка тихо пропускается:
+# без красного крестика и писем от GitHub.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '**.zip'
+      - 'app/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # нужно только чтобы выложить APK в Releases
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Найти проект
+        id: find
+        run: |
+          has_proj() {
+            unzip -l "$1" 2>/dev/null | grep -q 'app/build.gradle'
+          }
+
+          pick() {
+            local z r=""
+            for z in "$@"; do
+              [ -n "$z" ] && has_proj "$z" && r="$z"
+            done
+            echo "$r"
+          }
+
+          # 1) zip из последнего коммита,
+          # 2) уже распакованный проект,
+          # 3) самый свежий zip в репозитории
+
+          mapfile -t NEW < <(git -c core.quotepath=off show --name-only --pretty=format: HEAD 2>/dev/null | grep -i '\.zip$' | sed 's|^|./|' | sort -V || true)
+
+          mapfile -t ALL < <(find . -path ./.git -prune -o -iname '*.zip' -print | sort -V)
+
+          ZIP="$(pick "${NEW[@]}")"
+
+          if [ -z "$ZIP" ] && [ ! -f app/build.gradle ]; then
+            ZIP="$(pick "${ALL[@]}")"
+          fi
+
+          if [ -n "$ZIP" ]; then
+            echo "::notice::Взят архив: $ZIP"
+            unzip -oq "$ZIP"
+          fi
+
+          GRADLE_FILE="$(find . -path ./.git -prune -o -path '*/app/build.gradle' -print | head -1)"
